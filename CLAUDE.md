@@ -102,6 +102,7 @@ pip install -r requirements/server.txt
 - 防误报：默认仅周日、宽限期只观察、二次确认、每检查点当天只通知一次；结束时转录不可达则不重复通知（开始检查已报过）
 - **主日字幕存档**（2026-12-07 起）：结束检查后探到直播流已停即把本场 confirmed 字幕写入 `transcripts/<YYYY>/<MM>/<YYYY-MM-DD>.json`（逐句原文/优化原文/英文 + 整段全文，含末尾未确认半句）；仍在直播则等流停，最晚 `TRANSCRIPT_SAVE_DEADLINE`（默认 12:00）兜底；无字幕不写空文件；失败经 tellme 通知一次。目录 `TRANSCRIPT_DIR`（容器 `/app/transcripts` ← mini `/opt/livetrans/transcripts` 独立挂载卷）；无下载接口，直接 scp mini。详见 [docs/2026-12-07_主日字幕存档.md](docs/2026-12-07_主日字幕存档.md)
 - env 见 [docs/2026-09-14_主日值守监控设计.md](docs/2026-09-14_主日值守监控设计.md)（`MONITOR_*` mini 侧 / `LIVETRANS_STATUS_PORT` 等 home 侧；`MONITOR_DRY_RUN=1` 测试不发送）；home 检查端口已生效（2026-09-14 重启），mini 侧 sync-mini.sh 部署即激活（`MONITOR_ENABLED=0` 关闭）
+- **后台页面（`/houtai`）**（2026-12-13 起）：管理员专用，主站任何页面/导航无入口、页面 robots noindex，普通观众无感知；密码登录（`NUXT_ADMIN_PASSWORD` 由 compose 传入容器，未配置时登录与数据接口一律 503）后可清空当前字幕（二次确认）与浏览/下载主日存档；接口 `/backend/api/houtai/*` 走 7 天签名 Cookie + 登录限速，全部 no-store；部署走 sync-mini。详见 [docs/2026-12-13_后台页面.md](docs/2026-12-13_后台页面.md)
 
 ### 部署（mini）
 - `sync-mini.sh`：build → rsync（.env/docker-compose/.output）→ `docker compose up -d --force-recreate`
@@ -140,6 +141,7 @@ pip install -r requirements/server.txt
 
 ## docs 知识索引
 
+- [后台页面（/houtai）](docs/2026-12-13_后台页面.md) — 2026-12-13: 管理员专用后台(主站无入口、robots noindex,普通观众无感知);密码登录(NUXT_ADMIN_PASSWORD经compose传入,空=503),HMAC签名Cookie 7天+登录限速(XFF链首,10分钟5次);功能=清空当前字幕(二次确认)+主日存档列表/中英文详情/下载;接口/backend/api/houtai/*全no-store;部署走sync-mini;生产不做清空复验(有意偏离,容器重建后内存为空)
 - [主日字幕存档](docs/2026-12-07_主日字幕存档.md) — 2026-12-07需求: 主日结束后把confirmed字幕(原文/优化/英文+整段全文,含末尾未确认半句)写JSON,按transcripts/<YYYY>/<MM>/<date>.json归档;触发=结束检查后流已停,仍在直播最晚12:00兜底;无字幕不写空文件;失败tellme通知;无下载接口,直接scp mini;存档目录独立docker挂载卷(不放.output,防部署rsync --delete清掉)
 - [whisperlive空转CPU100%排查](docs/2026-09-29_whisperlive空转CPU100%排查_忙等与流僵死盲区.md) — 2026-09-29两层根因:server转录线程frames_np=None裸continue忙等(魔改重写丢了上游sleep)+client断流检测只认EOF挂起态盲区(60s无数据模拟EOF走重连);教训:常驻服务无输入路径必须sleep、读超时兜底必须
 - [主日值守误报：本地遗留容器复活监控](docs/2026-09-27_主日值守误报_本地遗留容器复活监控.md) — 2026-09-27告警真凶=home本机2024年遗留livetrans容器(挂载.output+restart=always),本地yarn build污染挂载卷+容器重启加载新代码→监控在本地复活每主日误报(dispatch发mini,本地lastAt恒0);mini生产监控判断全对;教训:本地build污染挂载容器/遗留容器是定时炸弹/告警先查"谁发的"

@@ -5,3 +5,4 @@ models
 REFACTOR_REPORT.md
 server.log
 .playwright-mcp/
+.superpowers/

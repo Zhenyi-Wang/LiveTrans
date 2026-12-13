@@ -19,4 +19,5 @@ services:
       - NUXT_OPENAI_API_KEY=${OPENAI_API_KEY}
       - NUXT_OPENAI_BASE_URL=${OPENAI_BASE_URL}
       - NUXT_OPENAI_MODEL=${OPENAI_MODEL}
+      - NUXT_ADMIN_PASSWORD=${NUXT_ADMIN_PASSWORD}
     command: node server/index.mjs
