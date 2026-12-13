@@ -33,5 +33,7 @@ done
 rsync -avz --delete /home/zhenyi/ownprojects/livetrans/frontend/.env mini:/opt/livetrans/.env
 rsync -avz --delete /home/zhenyi/ownprojects/livetrans/frontend/docker-compose.yml mini:/opt/livetrans/docker-compose.yml
 rsync -avz --delete /home/zhenyi/ownprojects/livetrans/frontend/.output mini:/opt/livetrans/
+# 字幕存档目录: 宿主目录若不存在, compose 会以 root 建目录; 显式建好并确保可写
+ssh mini "mkdir -p /opt/livetrans/transcripts"
 # .output为挂载卷,内容更新不触发compose重建,需force-recreate让容器加载新代码
 ssh mini "cd /opt/livetrans && docker compose up -d --force-recreate"

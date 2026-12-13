@@ -60,5 +60,12 @@ export default defineNuxtConfig({
     monitorTranscribeApi: process.env.MONITOR_TRANSCRIBE_API || "http://192.168.123.16:9091/status",
     // 非空字符串 "1"/"true" 时只打印不发送通知
     monitorDryRun: process.env.MONITOR_DRY_RUN || false,
+    // ===== 主日字幕存档 =====
+    // 结束后把本场正式字幕写 JSON: <transcriptDir>/<YYYY>/<MM>/<YYYY-MM-DD>.json
+    // 目录默认相对进程工作目录(容器 /app/transcripts 挂载自 mini /opt/livetrans/transcripts;
+    // 本地 dev 落 frontend/transcripts), NUXT_TRANSCRIPT_DIR 可运行时覆盖
+    transcriptDir: process.env.TRANSCRIPT_DIR || "transcripts",
+    // 直播迟迟不停时, 最晚该时刻(上海)兜底存一份快照
+    transcriptSaveDeadline: process.env.TRANSCRIPT_SAVE_DEADLINE || "12:00",
   },
 });

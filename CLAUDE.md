@@ -100,6 +100,7 @@ pip install -r requirements/server.txt
 - 默认主日（周日）07:40-09:25：开始时间+宽限(180s)后检查 转录可达/音频三态/字幕（最近30分钟回看），异常持续 60s 二次确认后经 tellme webhook 真实通知；结束时间+宽限(120s)后仍在直播则通知
 - 架构：**mini 只拉 home 转录 `/status` 一个数据源**（run_client.py :9091 暴露流三态+WS+uptime，转录挂=拉取失败天然可检）；字幕读本进程 pipelineStatus（listen.ts 埋点，state 挂 globalThis 防 dev 模块双实例分裂）；值守是一次性通知，不做多源二次诊断
 - 防误报：默认仅周日、宽限期只观察、二次确认、每检查点当天只通知一次；结束时转录不可达则不重复通知（开始检查已报过）
+- **主日字幕存档**（2026-12-07 起）：结束检查后探到直播流已停即把本场 confirmed 字幕写入 `transcripts/<YYYY>/<MM>/<YYYY-MM-DD>.json`（逐句原文/优化原文/英文 + 整段全文，含末尾未确认半句）；仍在直播则等流停，最晚 `TRANSCRIPT_SAVE_DEADLINE`（默认 12:00）兜底；无字幕不写空文件；失败经 tellme 通知一次。目录 `TRANSCRIPT_DIR`（容器 `/app/transcripts` ← mini `/opt/livetrans/transcripts` 独立挂载卷）；无下载接口，直接 scp mini。详见 [docs/2026-12-07_主日字幕存档.md](docs/2026-12-07_主日字幕存档.md)
 - env 见 [docs/2026-09-14_主日值守监控设计.md](docs/2026-09-14_主日值守监控设计.md)（`MONITOR_*` mini 侧 / `LIVETRANS_STATUS_PORT` 等 home 侧；`MONITOR_DRY_RUN=1` 测试不发送）；home 检查端口已生效（2026-09-14 重启），mini 侧 sync-mini.sh 部署即激活（`MONITOR_ENABLED=0` 关闭）
 
 ### 部署（mini）
@@ -139,6 +140,7 @@ pip install -r requirements/server.txt
 
 ## docs 知识索引
 
+- [主日字幕存档](docs/2026-12-07_主日字幕存档.md) — 2026-12-07需求: 主日结束后把confirmed字幕(原文/优化/英文+整段全文,含末尾未确认半句)写JSON,按transcripts/<YYYY>/<MM>/<date>.json归档;触发=结束检查后流已停,仍在直播最晚12:00兜底;无字幕不写空文件;失败tellme通知;无下载接口,直接scp mini;存档目录独立docker挂载卷(不放.output,防部署rsync --delete清掉)
 - [whisperlive空转CPU100%排查](docs/2026-09-29_whisperlive空转CPU100%排查_忙等与流僵死盲区.md) — 2026-09-29两层根因:server转录线程frames_np=None裸continue忙等(魔改重写丢了上游sleep)+client断流检测只认EOF挂起态盲区(60s无数据模拟EOF走重连);教训:常驻服务无输入路径必须sleep、读超时兜底必须
 - [主日值守误报：本地遗留容器复活监控](docs/2026-09-27_主日值守误报_本地遗留容器复活监控.md) — 2026-09-27告警真凶=home本机2024年遗留livetrans容器(挂载.output+restart=always),本地yarn build污染挂载卷+容器重启加载新代码→监控在本地复活每主日误报(dispatch发mini,本地lastAt恒0);mini生产监控判断全对;教训:本地build污染挂载容器/遗留容器是定时炸弹/告警先查"谁发的"
 - [livetrans一直重启与Ctrl+C停不下排查](docs/2026-09-17_livetrans一直重启与Ctrl+C停不下排查.md) — 2026-09-17三因叠加(main.py监督循环无限拉起+旧信号处理只等不强杀+tmux服务器段错误全灭)、main.py修复(5s优雅/12s强杀/二连C-c立即/退出兜底清9090)、警示:tmux服务器住livetrans.service cgroup,stop单元=全tmux陪葬,停服务用tmux kill-session

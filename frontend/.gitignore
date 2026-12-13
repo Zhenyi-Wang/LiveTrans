@@ -13,6 +13,9 @@ node_modules
 logs
 *.log
 
+# 本地 dev 生成的主日字幕存档
+transcripts
+
 # Misc
 .DS_Store
 .fleet

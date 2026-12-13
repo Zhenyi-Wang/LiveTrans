@@ -63,30 +63,38 @@ export class Segment {
   }
 }
 
-let currentSegment: Segment = new Segment();
-let confirmedSegments: Segment[] = [];
+// current/confirmed 必须挂 globalThis: dev 模式下 plugin 与 route handler 可能各持一份模块副本,
+// 模块级变量会分裂; 主日字幕存档(monitor)与 listen 路由必须读到同一份(生产单 bundle 同样兼容)
+const g = globalThis as any
+const segmentState: { current: Segment; confirmed: Segment[]; nextId: number } =
+  g.__livetransSegmentState ??= { current: new Segment(), confirmed: [], nextId: 0 }
 
 // 共享对话流: confirmed 每批成功后追加一轮(user原文+模型原始返回,append后不变),
 // preview 与 confirmed 打同一条不断增长的前缀以最大化缓存命中
 let conversationHistory: ChatMessage[] = [];
 
 export function saveCurrentSegment(s: Segment): void {
-  currentSegment = s;
+  segmentState.current = s;
 }
 
 export function getCurrentSegment(): Segment {
-  return currentSegment;
+  return segmentState.current;
 }
 
 export function getConfirmedSegments(): Segment[] {
-  return confirmedSegments;
+  return segmentState.confirmed;
+}
+
+// 归档用: confirmed 字幕的到达时间(非枚举属性, 不进 WS 广播/JSON 序列化), 用于按日期过滤
+export function getSegmentReceivedAt(seg: Segment): number {
+  return (seg as any).__receivedAt || 0;
 }
 
 export function saveConfirmedSegment(seg: Segment): Segment[] {
-  let id = confirmedSegments.length;
+  let id = segmentState.confirmed.length;
   seg.id = id.toString();
-  let contextSegments = confirmedSegments.slice();
-  confirmedSegments.push(seg);
+  let contextSegments = segmentState.confirmed.slice();
+  segmentState.confirmed.push(seg);
   return contextSegments;
 }
 
@@ -102,11 +110,13 @@ const pendingQueue: Segment[] = [];
 let draining = false;
 
 // 入队时即赋唯一id:前端按id匹配confirmed→update替换,广播confirmed时id必须已就绪
-let nextSegmentId = 0;
-
 export function enqueueConfirmed(seg: Segment): void {
-  seg.id = nextSegmentId.toString();
-  nextSegmentId++;
+  seg.id = segmentState.nextId.toString();
+  segmentState.nextId++;
+  // 归档用到达时间: 非枚举属性, 不影响 WS 广播与 JSON 序列化
+  Object.defineProperty(seg, '__receivedAt', {
+    value: Date.now(), enumerable: false, writable: true, configurable: true,
+  });
   pendingQueue.push(seg);
   if (!draining) {
     draining = true;
@@ -119,7 +129,7 @@ async function drainQueue(): Promise<void> {
     while (pendingQueue.length > 0) {
       const batch = pendingQueue.splice(0, CONFIRMED_BATCH_MAX);
       batch.forEach(seg => {
-        confirmedSegments.push(seg);
+        segmentState.confirmed.push(seg);
       });
       try {
         const { results, turn } = await aiProcessText({
@@ -208,8 +218,8 @@ export function isValidSegment(s: Segment): boolean {
 }
 
 export function clearAllSegments(): void {
-  currentSegment = new Segment();
-  confirmedSegments = [];
+  segmentState.current = new Segment();
+  segmentState.confirmed = [];
+  segmentState.nextId = 0;
   conversationHistory = [];
-  nextSegmentId = 0;
 }

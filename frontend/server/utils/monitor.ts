@@ -3,6 +3,9 @@
 // 监控放 mini 的原因: 转录(home)本身就是被检对象——转录挂掉 = 检查端口拉取失败, 天然可检。
 // 排程/防误报(宽限+二次确认)设计见 docs/2026-09-14_主日值守监控设计.md
 import { pipelineStatus } from './pipelineStatus'
+import { getConfirmedSegments, getCurrentSegment, getSegmentReceivedAt } from './segments'
+import { mkdir, rename, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 
 const DEFAULT_TELLME_WEBHOOK =
   'https://n8n.346751.xyz/webhook/51d38d7b-bc2c-4b81-81cc-158eb5e75c47'
@@ -28,6 +31,8 @@ interface MonitorConfig {
   transcribeApi: string
   webhook: string
   dryRun: boolean
+  transcriptDir: string
+  transcriptDeadline: string
 }
 
 export function buildMonitorConfig(rc: Record<string, any>): MonitorConfig {
@@ -54,6 +59,11 @@ export function buildMonitorConfig(rc: Record<string, any>): MonitorConfig {
     webhook: String(rc.tellmeWebhook || DEFAULT_TELLME_WEBHOOK),
     // Nuxt 运行时 env 覆盖经 destr 反序列化: NUXT_MONITOR_DRY_RUN=1 会变成数字 1 而非字符串 '1'
     dryRun: rc.monitorDryRun === true || rc.monitorDryRun === 'true' || Number(rc.monitorDryRun) === 1,
+    // 主日字幕存档: <dir>/<YYYY>/<MM>/<YYYY-MM-DD>.json; 相对路径以进程工作目录为基准
+    // (容器 /app/transcripts, 本地 dev 为 frontend/transcripts)
+    transcriptDir: String(rc.transcriptDir || 'transcripts'),
+    // 结束检查后直播迟迟不停时, 最晚此刻(上海)兜底存一份快照
+    transcriptDeadline: String(rc.transcriptSaveDeadline || '12:00'),
   }
 }
 
@@ -156,12 +166,18 @@ export function startMonitor(rc: Record<string, any>): void {
     return
   }
   const daysLabel = cfg.days.size === 7 ? '每天' : [...cfg.days].sort().map(d => WEEKDAYS[d]).join('/')
+  if (parseHhmm(cfg.transcriptDeadline) === null) {
+    log(`字幕存档截止时刻 ${cfg.transcriptDeadline} 非法，回退 12:00`)
+    cfg.transcriptDeadline = '12:00'
+  }
   log(`值守监控启动: ${daysLabel} ${cfg.start}-${cfg.end}（上海），宽限 开始+${cfg.startGraceMs / 1000}s/结束+${cfg.endGraceMs / 1000}s，` +
     `二次确认 ${cfg.confirmMs / 1000}s，字幕回看 ${cfg.subsLookbackMs / 60000}min，` +
-    `转录=${cfg.transcribeApi}${cfg.dryRun ? '，DRY-RUN' : ''}`)
+    `转录=${cfg.transcribeApi}${cfg.dryRun ? '，DRY-RUN' : ''}，` +
+    `字幕存档=${cfg.transcriptDir}/<YYYY>/<MM>/（最晚 ${cfg.transcriptDeadline} 兜底）`)
 
   // 当天检查状态（key=上海日期，跨天自然失效）
-  const state = { startDoneKey: '', endDoneKey: '', pendingSince: 0 }
+  const state = { startDoneKey: '', endDoneKey: '', dumpDoneKey: '', pendingSince: 0 }
+  let lastDumpWaitLogAt = 0
 
   async function startTick(now: number, dateKey: string, startAt: number): Promise<void> {
     const { probe, error } = await probeTranscribe(cfg.transcribeApi)
@@ -221,6 +237,87 @@ export function startMonitor(rc: Record<string, any>): void {
     log(`[结束检查] 转录服务不可达（${error}），无法确认直播状态，不重复通知`)
   }
 
+  // ===== 主日字幕存档 =====
+  // 结束后把本场正式字幕写入 JSON: <dir>/<YYYY>/<MM>/<YYYY-MM-DD>.json。
+  // "结束"判定: 结束检查之后探测到直播流已停(no_stream)即存; 仍在直播/无法探测则继续等,
+  // 最晚 transcriptDeadline(默认 12:00)兜底存快照。每天只存一次; 无字幕不写空文件。
+  const DUMP_WAIT_LOG_MS = 10 * 60_000
+
+  async function archiveTranscript(
+    dateKey: string,
+    reason: 'stream_stopped' | 'deadline',
+    streamState: string,
+    log: (s: string) => void,
+  ): Promise<void> {
+    // 只归档当天到达的 confirmed(周三 clear 之前残留的旧日期段不混入); 到达时间缺失时保留
+    const segs = getConfirmedSegments().filter(seg => {
+      const at = getSegmentReceivedAt(seg)
+      return !at || shanghaiNow(at).key === dateKey
+    })
+    if (segs.length === 0) {
+      log('[字幕存档] 今日无字幕，跳过（不写空文件）')
+      return
+    }
+    // 末尾未确认的半句也带上; 与最后一条 confirmed 起点相同则视为重复
+    const cur = getCurrentSegment()
+    const curText = String(cur?.text || '').trim()
+    const current = curText && !segs.some(seg => String(seg.start) === String(cur.start))
+      ? { start: cur.start, end: cur.end, text: cur.text, opti_text: cur.opti_text, en_text: cur.en_text }
+      : null
+    const doc = {
+      date: dateKey,
+      serviceWindow: { start: cfg.start, end: cfg.end },
+      savedAt: fmtFullShanghai(),
+      saveReason: reason, // stream_stopped | deadline
+      streamState, // 存档时探测到的流状态: no_stream / silent / ok / unknown / unreachable
+      segmentCount: segs.length,
+      fullTextZh: segs.map(seg => seg.opti_text || seg.text).join('\n'),
+      fullTextEn: segs.map(seg => seg.en_text || seg.text).join('\n'),
+      segments: segs.map(seg => ({
+        id: seg.id,
+        start: seg.start,
+        end: seg.end,
+        text: seg.text,
+        opti_text: seg.opti_text,
+        en_text: seg.en_text,
+      })),
+      current,
+    }
+    const dir = join(cfg.transcriptDir, dateKey.slice(0, 4), dateKey.slice(5, 7))
+    const file = join(dir, `${dateKey}.json`)
+    try {
+      await mkdir(dir, { recursive: true })
+      // 先写临时文件再改名, 避免中断留下半截 JSON
+      const tmp = `${file}.tmp`
+      await writeFile(tmp, JSON.stringify(doc, null, 2) + '\n', 'utf8')
+      await rename(tmp, file)
+      log(`[字幕存档] 已保存 ${segs.length} 条（${reason}, 流状态 ${streamState}）-> ${file}`)
+    } catch (e: any) {
+      log(`[字幕存档] 写入失败: ${e?.stack || e}`)
+      await notify(cfg, `⚠️ 主日字幕存档失败（${dateKey}）：\n${e?.message || e}\n` +
+        `字幕仍在进程内存中，容器重启即丢`, log)
+    }
+  }
+
+  async function maybeArchiveTranscript(dateKey: string, now: number, log: (s: string) => void): Promise<void> {
+    const { probe, error } = await probeTranscribe(cfg.transcribeApi)
+    const streamState = probe?.stream?.state ?? (probe ? 'unknown' : 'unreachable')
+    if (streamState === 'no_stream') {
+      state.dumpDoneKey = dateKey
+      await archiveTranscript(dateKey, 'stream_stopped', streamState, log)
+      return
+    }
+    if (now >= windowAt(dateKey, cfg.transcriptDeadline)) {
+      state.dumpDoneKey = dateKey
+      await archiveTranscript(dateKey, 'deadline', streamState, log)
+      return
+    }
+    if (now - lastDumpWaitLogAt >= DUMP_WAIT_LOG_MS) {
+      lastDumpWaitLogAt = now
+      log(`[字幕存档] 等待直播结束（流状态 ${streamState}${error ? `, ${error}` : ''}），最晚 ${cfg.transcriptDeadline} 兜底`)
+    }
+  }
+
   async function tick(): Promise<void> {
     try {
       const now = Date.now()
@@ -240,6 +337,11 @@ export function startMonitor(rc: Record<string, any>): void {
 
       if (state.endDoneKey !== t.key && now >= endAt + cfg.endGraceMs) {
         await endCheck(t.key, endAt)
+      }
+
+      // 字幕存档与告警互相独立: 即使结束检查已通知/跳过, 也照样按流状态决定何时落盘
+      if (state.dumpDoneKey !== t.key && now >= endAt + cfg.endGraceMs) {
+        await maybeArchiveTranscript(t.key, now, log)
       }
     } catch (e: any) {
       log(`tick 异常: ${e?.stack || e}`)

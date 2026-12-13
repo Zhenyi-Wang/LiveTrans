@@ -8,6 +8,8 @@ services:
     working_dir: /app
     volumes:
       - ./.output:/app
+      # 主日字幕存档 JSON 持久化(按年/月子目录), 独立于 .output 挂载卷, 避免部署 rsync 清理
+      - ./transcripts:/app/transcripts
     ports:
       - "8081:8081"
     environment:
