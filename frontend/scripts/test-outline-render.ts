@@ -5,6 +5,7 @@ import {
   escapeHtml,
   letterIndex,
   ordinalSuffix,
+  pickHymnalNumber,
   renderOutlineGutenberg,
   renderPointsLines,
   romanNumeral,
@@ -276,6 +277,36 @@ check(
   isValidOutlineDoc(JSON.parse(JSON.stringify(FIXTURE))),
   true,
 )
+
+// ===== pickHymnalNumber(众唱1→献唱1→献唱2→众唱2 顺序取第一个纯数字; 混合条目拆 、,，/ 取数字; 全无→1) =====
+check('pick 全数字 → 众唱1', pickHymnalNumber({ hymns: ['64', '365'], choir: ['313', '398'] }), '64')
+check(
+  'pick 众唱1 曲名 → 献唱1',
+  pickHymnalNumber({ hymns: ['Amazing Grace', '365'], choir: ['313', '398'] }),
+  '313',
+)
+check(
+  'pick 混合条目取内嵌数字',
+  pickHymnalNumber({ hymns: ['奇异恩典、398'], choir: ['313'] }),
+  '398',
+)
+check(
+  'pick 献唱2 顺位',
+  pickHymnalNumber({ hymns: ['奇异恩典'], choir: ['颂313', '398'] }),
+  '398',
+)
+check(
+  'pick 众唱2 顺位',
+  pickHymnalNumber({ hymns: ['奇异恩典', '365'], choir: ['a', 'b'] }),
+  '365',
+)
+check(
+  'pick 全无数字 → 兜底 1',
+  pickHymnalNumber({ hymns: ['奇异恩典'], choir: ['颂歌'] }),
+  '1',
+)
+check('pick 空数组 → 兜底 1', pickHymnalNumber({ hymns: [], choir: [] }), '1')
+check('pick "23A" 非纯数字段跳过', pickHymnalNumber({ hymns: ['23A'], choir: ['58'] }), '58')
 
 // ===== 汇总 =====
 if (failures > 0) {

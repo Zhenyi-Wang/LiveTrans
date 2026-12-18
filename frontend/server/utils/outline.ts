@@ -200,7 +200,7 @@ export const EXTRACT_PROMPT = `你是主日礼拜提纲的结构化提取助手�
 其他约定：
 - en.scripture 用英文书卷圆括号引用惯例（如 (Romans 3:23-24)），多段用 ; 分隔
 - en.speaker 把中文姓名转为拼音（如 陈贝贝 → Chen Beibei）
-- en.hymns、en.choir 与 zh 保持相同的编号数组（编号一律以字符串形式给出）
+- en.hymns、en.choir：纯数字编号保持原样；曲名条目译成英文（如 奇异恩典 → Amazing Grace）；混合条目翻译曲名部分并保留数字（如 奇异恩典、398 → Amazing Grace、398）。一律字符串数组，条目切分与 zh 一致
 - questionEn 必须生成，围绕提纲的经文与主题，用于会众崇拜前的预备思考`
 
 // 提取结果

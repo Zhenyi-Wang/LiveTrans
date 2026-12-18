@@ -88,9 +88,27 @@ export function renderPointsLines(points: OutlinePoint[], html: boolean): string
   return lines
 }
 
+// 赞美诗 iframe 序号: 按 众唱1、献唱1、献唱2、众唱2 顺序扫描槽位,
+// 槽位纯数字直接用; 混合条目(如 奇异恩典、398)按 、,，/ 拆分取第一个纯数字段;
+// 全部槽位都无数字 → '1'(诗歌页兜底编号)
+export function pickHymnalNumber(f: { hymns: string[]; choir: string[] }): string {
+  const slots = [f.hymns[0], f.choir[0], f.choir[1], f.hymns[1]]
+  for (const s of slots) {
+    if (typeof s !== 'string') continue
+    const v = s.trim()
+    if (!v) continue
+    if (/^\d+$/.test(v)) return v
+    for (const part of v.split(/[、,，/]/)) {
+      const t = part.trim()
+      if (/^\d+$/.test(t)) return t
+    }
+  }
+  return '1'
+}
+
 // 固定骨架 7 段(\n\n 连接), 与 wp-page-skeleton.txt 逐段一致:
 // realtime iframe → 信息行 → 每个 point 一段 → AI 问题(两段, questionEn 空/纯空白整段跳过)
-// → 赞美诗 iframe(取 en.hymns[0]) → Links(标题段在前, ul 在后) → 结尾空段
+// → 赞美诗 iframe(?no=pickHymnalNumber) → Links(标题段在前, ul 在后) → 结尾空段
 export function renderOutlineGutenberg(doc: OutlineDoc): string {
   const en = doc.fields.en
   const segments: string[] = []
@@ -128,10 +146,10 @@ export function renderOutlineGutenberg(doc: OutlineDoc): string {
     )
   }
 
-  // 5. 赞美诗 iframe(?no=第一个 hymn)
+  // 5. 赞美诗 iframe(?no=按众唱/献唱顺序选第一个纯数字, 全无数字兜底 1)
   segments.push(
     '<!-- wp:html -->\n' +
-    `<iframe src="https://www.hainingchurch.cn/public-access/hymnal/?no=${escapeHtml(en.hymns[0] || '')}" style="width:100%; height:600px; border-radius: 8px; box-shadow: 0 0 10px rgba(0, 0, 0, 0.1);"></iframe>\n` +
+    `<iframe src="https://www.hainingchurch.cn/public-access/hymnal/?no=${escapeHtml(pickHymnalNumber(en))}" style="width:100%; height:600px; border-radius: 8px; box-shadow: 0 0 10px rgba(0, 0, 0, 0.1);"></iframe>\n` +
     '<!-- /wp:html -->',
   )
 
