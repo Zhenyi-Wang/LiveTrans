@@ -102,6 +102,7 @@ const extractBusy = ref(false)
 const extractError = ref('')
 const syncBusy = ref(false)
 const confirmSync = ref(false)
+const hymnalNoInput = ref('') // 诗歌 iframe 序号手动覆盖: 留空=自动选号, 仅本次同步生效(不落盘)
 const outlineNotice = ref<{ type: 'ok' | 'err'; text: string } | null>(null)
 
 // 详情/提纲请求序号: 快速切换不同日期时丢弃过期响应
@@ -200,6 +201,27 @@ function displayPoints(points: OutlinePoint[] | undefined): DisplayPoint[] {
   }
   return out
 }
+
+// 诗歌 iframe 自动选号(展示用, 与服务端 pickHymnalNumber 逻辑一致): 众唱1→献唱1→献唱2→众唱2
+// 取第一个纯数字; 混合条目(奇异恩典、398)按分隔符拆分取数字; 全无→1。手动覆盖仅作用于本次同步请求
+function clientPickHymnalNo(f: { hymns?: string[]; choir?: string[] }): string {
+  const slots = [f.hymns?.[0], f.choir?.[0], f.choir?.[1], f.hymns?.[1]]
+  for (const s of slots) {
+    if (typeof s !== 'string') continue
+    const v = s.trim()
+    if (!v) continue
+    if (/^\d+$/.test(v)) return v
+    for (const part of v.split(/[、,，/]/)) {
+      const t = part.trim()
+      if (/^\d+$/.test(t)) return t
+    }
+  }
+  return '1'
+}
+
+const autoHymnalNo = computed(() =>
+  outlineDoc.value ? clientPickHymnalNo(outlineDoc.value.fields.en) : '',
+)
 
 // 中英两栏展示块(题目/经文/诗歌/诗班/讲员 + 要点树), 值为空显示 —
 const outlineLangBlocks = computed(() => {
@@ -346,6 +368,7 @@ function resetAdminData() {
   extractError.value = ''
   syncBusy.value = false
   confirmSync.value = false
+  hymnalNoInput.value = ''
   outlineNotice.value = null
 }
 
@@ -537,6 +560,7 @@ async function loadOutline(dateArg?: string) {
     outlineRaw.value = data.outline?.rawText || ''
     extractError.value = ''
     confirmSync.value = false
+    hymnalNoInput.value = ''
   } catch (e: any) {
     if (seq !== outlineSeq) return
     if (handleAuthFailure(e)) return
@@ -582,6 +606,7 @@ async function doExtract() {
     outlineMissing.value = Array.isArray(data.missing) ? data.missing : []
     outlineRaw.value = data.outline?.rawText ?? text
     confirmSync.value = false
+    hymnalNoInput.value = ''
   } catch (e: any) {
     if (seq !== outlineSeq) return
     if (handleAuthFailure(e)) return
@@ -617,21 +642,28 @@ async function doSync() {
   if (syncBusy.value) return
   const date = outlineDate.value
   if (!date) return
+  const hymnalNo = hymnalNoInput.value.trim()
+  if (hymnalNo && !/^\d{1,6}$/.test(hymnalNo)) {
+    outlineNotice.value = { type: 'err', text: '诗歌编号只能是数字' }
+    return
+  }
   syncBusy.value = true
   confirmSync.value = false
   outlineNotice.value = null
   try {
     const data: any = await $fetch('/backend/api/houtai/outline/sync', {
       method: 'POST',
-      body: { date },
+      // hymnalNo 仅在有值时携带: 手动覆盖本次同步的诗歌 iframe 序号, 不落盘
+      body: { date, ...(hymnalNo ? { hymnalNo } : {}) },
     })
     const modified = data?.wp?.modified
+    const hymnalPart = data?.hymnalNo ? `，诗歌编号 ${data.hymnalNo}（手动）` : ''
     // 回读权威 syncedAt/wpModified(GET), 成功提示保留不被 loadOutline 清掉
     await loadOutline(date)
     if (loggedIn.value) {
       outlineNotice.value = {
         type: 'ok',
-        text: `已同步到网站（WP 修改时间 ${modified || '未知'}）`,
+        text: `已同步到网站（WP 修改时间 ${modified || '未知'}${hymnalPart}）`,
       }
     }
   } catch (e: any) {
@@ -643,7 +675,11 @@ async function doSync() {
     if (handleAuthFailure(e)) return
     const code = statusOf(e)
     if (code === 400) {
-      outlineNotice.value = { type: 'err', text: '提纲尚不完整，请先补全必填字段' }
+      if (e?.data?.error === 'invalid_hymnal_no') {
+        outlineNotice.value = { type: 'err', text: '诗歌编号只能是数字' }
+      } else {
+        outlineNotice.value = { type: 'err', text: '提纲尚不完整，请先补全必填字段' }
+      }
     } else if (code === 404) {
       outlineNotice.value = { type: 'err', text: '该日期还没有提纲草稿' }
     } else if (code === 502) {
@@ -962,6 +998,20 @@ onMounted(loadSession)
               >
                 同步到网站
               </button>
+            </div>
+
+            <!-- 诗歌 iframe 序号手动覆盖: 留空=自动选号, 仅本次同步生效 -->
+            <div v-if="outlineDoc && !confirmSync" class="hymnal-no-row">
+              <label class="hymnal-no-label" for="hymnal-no">诗歌 iframe 编号</label>
+              <input
+                id="hymnal-no"
+                v-model="hymnalNoInput"
+                class="hymnal-no-input"
+                type="text"
+                inputmode="numeric"
+                autocomplete="off"
+                :placeholder="autoHymnalNo ? `留空=自动 ${autoHymnalNo}` : '留空=自动'"
+              />
             </div>
             <!-- 同步二次确认(同清空按钮交互) -->
             <div v-if="confirmSync" class="confirm-row outline-sync-confirm">
@@ -1542,6 +1592,38 @@ onMounted(loadSession)
 
 .outline-sync-confirm {
   flex-basis: 100%;
+}
+
+.hymnal-no-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 8px 0 4px;
+}
+
+.hymnal-no-label {
+  color: #374151;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.hymnal-no-input {
+  box-sizing: border-box;
+  width: 140px;
+  padding: 6px 10px;
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+  background: #fff;
+  color: #111827;
+  font-family: inherit;
+  font-size: 14px;
+}
+
+.hymnal-no-input:focus {
+  border-color: #2563eb;
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
 }
 
 .outline-missing {

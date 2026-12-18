@@ -108,9 +108,12 @@ export function pickHymnalNumber(f: { hymns: string[]; choir: string[] }): strin
 
 // 固定骨架 7 段(\n\n 连接), 与 wp-page-skeleton.txt 逐段一致:
 // realtime iframe → 信息行 → 每个 point 一段 → AI 问题(两段, questionEn 空/纯空白整段跳过)
-// → 赞美诗 iframe(?no=pickHymnalNumber) → Links(标题段在前, ul 在后) → 结尾空段
-export function renderOutlineGutenberg(doc: OutlineDoc): string {
+// → 赞美诗 iframe(?no=手动覆盖或 pickHymnalNumber) → Links(标题段在前, ul 在后) → 结尾空段
+export function renderOutlineGutenberg(doc: OutlineDoc, opts?: { hymnalNo?: string }): string {
   const en = doc.fields.en
+  // 诗歌 iframe 序号: 手动覆盖纯数字时优先(同步接口已校验, 此处再兜底), 否则自动选号
+  const manualNo = typeof opts?.hymnalNo === 'string' ? opts.hymnalNo.trim() : ''
+  const hymnalNo = /^\d+$/.test(manualNo) ? manualNo : pickHymnalNumber(en)
   const segments: string[] = []
 
   // 1. realtime iframe
@@ -146,10 +149,10 @@ export function renderOutlineGutenberg(doc: OutlineDoc): string {
     )
   }
 
-  // 5. 赞美诗 iframe(?no=按众唱/献唱顺序选第一个纯数字, 全无数字兜底 1)
+  // 5. 赞美诗 iframe(?no=手动覆盖优先, 否则按众唱/献唱顺序自动选号, 全无数字兜底 1)
   segments.push(
     '<!-- wp:html -->\n' +
-    `<iframe src="https://www.hainingchurch.cn/public-access/hymnal/?no=${escapeHtml(pickHymnalNumber(en))}" style="width:100%; height:600px; border-radius: 8px; box-shadow: 0 0 10px rgba(0, 0, 0, 0.1);"></iframe>\n` +
+    `<iframe src="https://www.hainingchurch.cn/public-access/hymnal/?no=${escapeHtml(hymnalNo)}" style="width:100%; height:600px; border-radius: 8px; box-shadow: 0 0 10px rgba(0, 0, 0, 0.1);"></iframe>\n` +
     '<!-- /wp:html -->',
   )
 

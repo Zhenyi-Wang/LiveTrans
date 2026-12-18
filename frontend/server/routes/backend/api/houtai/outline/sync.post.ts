@@ -1,5 +1,6 @@
-// 后台讲道提纲 WordPress 同步: POST {date} → 渲染 Gutenberg → WP REST 更新页面
-// 短路顺序(spec 钉死): 400 非法日期 → 503 凭据未配置 → 404 无草稿 → 500 文档损坏
+// 后台讲道提纲 WordPress 同步: POST {date, hymnalNo?} → 渲染 Gutenberg → WP REST 更新页面
+// hymnalNo 可选: 纯数字时手动覆盖本次同步的诗歌 iframe 序号(不落盘), 留空走自动选号, 非法 400 invalid_hymnal_no
+// 短路顺序(spec 钉死): 400 非法日期/非法 hymnalNo → 503 凭据未配置 → 404 无草稿 → 500 文档损坏
 // → 400 outline_incomplete(带 missing) → 渲染+请求
 // 凭据只进 Authorization 头; 日志只记 date/状态码/耗时, 绝不记凭据与请求体;
 // 同步成功后回写 syncedAt/wpModified, 写盘失败只 console.error、仍返回成功(WP 写入是主效果,
@@ -63,6 +64,13 @@ export default defineEventHandler(async (event) => {
       return { ok: false, error: 'invalid_date' }
     }
 
+    // 诗歌 iframe 序号手动覆盖: 留空/缺省走自动选号; 带值必须纯数字(1-6 位), 否则 400
+    const hymnalNo = typeof body.hymnalNo === 'string' ? body.hymnalNo.trim() : ''
+    if (hymnalNo && !/^\d{1,6}$/.test(hymnalNo)) {
+      setResponseStatus(event, 400)
+      return { ok: false, error: 'invalid_hymnal_no' }
+    }
+
     // ---- 短路 1: WP 凭据未配置(任一为空即 503, 与草稿状态无关) ----
     const rc = useRuntimeConfig()
     const wpUser = pickEnv(rc.wpUsername, process.env.NUXT_WP_USERNAME, process.env.WP_USERNAME)
@@ -98,7 +106,8 @@ export default defineEventHandler(async (event) => {
     }
 
     const title = wpOutlineTitle(doc.date)
-    const content = renderOutlineGutenberg(doc)
+    const content = renderOutlineGutenberg(doc, hymnalNo ? { hymnalNo } : undefined)
+    const usedHymnalNo = hymnalNo || null // 响应回传实际生效的手动覆盖(自动选号不回传, UI 本地可知)
 
     let resp: Response
     try {
@@ -154,6 +163,7 @@ export default defineEventHandler(async (event) => {
     console.log(`[houtai] outline sync ok date=${date} status=200 耗时=${Date.now() - startedAt}ms`)
     return {
       ok: true,
+      hymnalNo: usedHymnalNo,
       wp: {
         id: typeof json.id === 'number' ? json.id : wpPageId,
         title: typeof json?.title?.rendered === 'string' && json.title.rendered ? json.title.rendered : title,

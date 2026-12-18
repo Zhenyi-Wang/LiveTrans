@@ -308,6 +308,23 @@ check(
 check('pick 空数组 → 兜底 1', pickHymnalNumber({ hymns: [], choir: [] }), '1')
 check('pick "23A" 非纯数字段跳过', pickHymnalNumber({ hymns: ['23A'], choir: ['58'] }), '58')
 
+// ===== renderOutlineGutenberg 手动覆盖 hymnalNo(仅纯数字生效, 否则回落自动选号) =====
+check(
+  'render 手动覆盖 → ?no=77',
+  renderOutlineGutenberg(FIXTURE, { hymnalNo: '77' }).includes('hymnal/?no=77'),
+  true,
+)
+check(
+  'render 非数字覆盖被忽略 → 自动 ?no=64',
+  renderOutlineGutenberg(FIXTURE, { hymnalNo: 'abc' }).includes('hymnal/?no=64'),
+  true,
+)
+check(
+  'render 不传 opts → 自动 ?no=64(回归)',
+  renderOutlineGutenberg(FIXTURE).includes('hymnal/?no=64'),
+  true,
+)
+
 // ===== 汇总 =====
 if (failures > 0) {
   console.error(`${failures} 个断言失败`)
