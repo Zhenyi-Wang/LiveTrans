@@ -20,4 +20,12 @@ services:
       - NUXT_OPENAI_BASE_URL=${OPENAI_BASE_URL}
       - NUXT_OPENAI_MODEL=${OPENAI_MODEL}
       - NUXT_ADMIN_TOTP_SECRET=${NUXT_ADMIN_TOTP_SECRET}
+      # ===== 后台讲道提纲(/houtai outline) =====
+      # WP 应用密码凭据: 同步接口 Basic Auth 用, 缺任一则同步 503(提取/存档/翻译背景不受影响); 值取自 .env, 绝不入库
+      - NUXT_WP_USERNAME=${WP_USERNAME}
+      - NUXT_WP_APP_PASSWORD=${WP_APP_PASSWORD}
+      # WP 站点与页面 ID + 提取超时: 默认生产值, 本地假 WP 测试时由 .env 覆盖
+      - NUXT_WP_SITE_URL=${WP_SITE_URL:-https://www.hainingchurch.cn}
+      - NUXT_WP_PAGE_ID=${WP_PAGE_ID:-4071}
+      - NUXT_OUTLINE_EXTRACT_TIMEOUT_MS=${OUTLINE_EXTRACT_TIMEOUT_MS:-60000}
     command: node server/index.mjs

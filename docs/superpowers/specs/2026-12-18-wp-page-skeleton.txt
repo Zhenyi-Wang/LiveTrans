@@ -1,0 +1,72 @@
+# 2026-12-18 抓取的 WP Page 4071 content.raw（Gutenberg 模板基准）
+# title.raw: December 13th Service Outline
+
+<!-- wp:html -->
+<iframe src="https://realtime.hainingchurch.cn/" style="width:100%; height:500px; border-radius: 8px; box-shadow: 0 0 10px rgba(0, 0, 0, 0.1);"></iframe>
+<!-- /wp:html -->
+
+<!-- wp:paragraph -->
+<p><strong>Scripture:</strong> Isaiah 40:3-5; Mark 1:1-4; Matthew 3:4-12<br><strong>Hymns:</strong> 58, 355<br><strong>Choir:</strong> 75, 398<br><strong>Speaker:</strong> Li Gaosheng<br><strong>Title:</strong> Prepare the Way for the Lord</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:paragraph -->
+<p>I. John&rsquo;s Preparation</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:paragraph -->
+<p>1. Preaching a Baptism of Repentance</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:paragraph -->
+<p>2. A Witness of the Bright Lamp</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:paragraph -->
+<p>II. Our Preparation</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:paragraph -->
+<p>1. Prepare the Way in the Wilderness</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:paragraph -->
+<p>2. Make a Highway in the Desert</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:paragraph -->
+<p>3. Fill Every Valley</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:paragraph -->
+<p>4. Level Every Mountain and Hill</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:paragraph -->
+<p>5. Make the Crooked Straight</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:paragraph -->
+<p>6. Make the Rough Places Plain</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:paragraph -->
+<p><em><strong>AI Generated Preparation Question: </strong></em></p>
+<!-- /wp:paragraph -->
+
+<!-- wp:paragraph -->
+<p>&ldquo;John was sent to prepare the way for the Lord, and the same work is now laid upon us. Are the valleys of your emptiness being filled, the mountains of your pride being leveled, and the crooked paths of your life being made straight &mdash; or is there still rough ground in your heart that must first be prepared before the King can pass through?&rdquo;</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:html -->
+<iframe src="https://www.hainingchurch.cn/public-access/hymnal/?no=58" style="width:100%; height:600px; border-radius: 8px; box-shadow: 0 0 10px rgba(0, 0, 0, 0.1);"></iframe>
+<!-- /wp:html -->
+
+<p><strong><em>Links</em></strong></p>
+<ul>
+<li><em><a href="https://realtime.hainingchurch.cn/" target="about_blank">Live AI Translation (Beta)</a></em></li>
+<li><a href="https://www.hainingchurch.cn/public-access/hymnal/" target="about_blank" data-type="page" data-id="3900"><em>Hymnal</em></a></li>
+</ul>
+
+<!-- wp:paragraph -->
+<p></p>
+<!-- /wp:paragraph -->

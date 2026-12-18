@@ -36,12 +36,38 @@ interface TranscriptDetail {
   current?: TranscriptSegment | null
 }
 
+// ===== 讲道提纲(与服务端 outline.ts 形状一致, 页面内独立声明) =====
+interface OutlinePoint {
+  level: number
+  text: string
+}
+
+interface OutlineDoc {
+  date: string
+  rawText: string
+  fields: { zh: OutlineFields; en: OutlineFields }
+  questionEn: string
+  extractedAt: string
+  syncedAt: string | null
+  wpModified: string | null
+}
+
+interface OutlineFields {
+  scripture: string
+  hymns: string[]
+  choir: string[]
+  speaker: string
+  title: string
+  points: OutlinePoint[]
+}
+
 // ===== 页面状态 =====
 const checking = ref(true) // 首次 session 探测中
 const sessionError = ref(false) // session 请求本身失败(网络/500)
 const configured = ref(false) // 后台是否配置了密码
 const loggedIn = ref(false)
 
+const account = ref('')
 const password = ref('')
 const loginError = ref('')
 const loginBusy = ref(false)
@@ -62,8 +88,25 @@ const confirmClear = ref(false)
 const clearing = ref(false)
 const notice = ref<{ type: 'ok' | 'err'; text: string } | null>(null)
 
-// 详情请求序号: 快速切换不同日期时丢弃过期响应
+// ===== 页面级标签: 字幕存档 | 讲道提纲 =====
+const mainTab = ref<'archive' | 'outline'>('archive')
+
+// ===== 讲道提纲状态 =====
+const outlineDate = ref('') // 当前编辑的日期(YYYY-MM-DD, 由 GET 响应或用户选择决定)
+const outlineDoc = ref<OutlineDoc | null>(null) // 服务端草稿(含 extractedAt/syncedAt)
+const outlineMissing = ref<string[]>([]) // 必填缺失, 全程只取服务端响应(UI 不自行判定)
+const outlineRaw = ref('') // 输入框文本(加载草稿时回填 rawText)
+const outlineLoading = ref(false)
+const outlineError = ref('')
+const extractBusy = ref(false)
+const extractError = ref('')
+const syncBusy = ref(false)
+const confirmSync = ref(false)
+const outlineNotice = ref<{ type: 'ok' | 'err'; text: string } | null>(null)
+
+// 详情/提纲请求序号: 快速切换不同日期时丢弃过期响应
 let detailSeq = 0
+let outlineSeq = 0
 
 // ===== 文案映射 =====
 const SAVE_REASON_LABELS: Record<string, string> = {
@@ -88,6 +131,108 @@ function streamStateLabel(value?: string): string {
   if (!value) return '-'
   return STREAM_STATE_LABELS[value] || value
 }
+
+// ===== 讲道提纲文案与展示编号 =====
+const MISSING_LABELS: Record<string, string> = {
+  scripture: '经文',
+  hymns: '赞美诗',
+  choir: '诗班',
+  speaker: '讲员',
+  title: '题目',
+  points: '讲道要点',
+}
+
+const missingLabelsText = computed(() => outlineMissing.value.map((k) => MISSING_LABELS[k] || k).join('、'))
+
+function joinList(list: string[] | undefined, sep = '、'): string {
+  return Array.isArray(list) ? list.join(sep) : ''
+}
+
+// 以下编号函数为页面展示专用(display-only): 与服务端 outlineRender.ts 逻辑形式一致但独立实现,
+// 不 import 服务端模块, 保持页面自包含; 服务端渲染才是同步到 WP 的权威编号
+function romanNumeral(n: number): string {
+  const pairs: Array<[number, string]> = [
+    [1000, 'M'], [900, 'CM'], [500, 'D'], [400, 'CD'], [100, 'C'], [90, 'XC'],
+    [50, 'L'], [40, 'XL'], [10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I'],
+  ]
+  let out = ''
+  let rest = Math.trunc(n)
+  for (const [val, sym] of pairs) {
+    while (rest >= val) {
+      out += sym
+      rest -= val
+    }
+  }
+  return out
+}
+
+function letterIndex(n: number): string {
+  let out = ''
+  let rest = Math.max(0, Math.trunc(n))
+  while (rest > 0) {
+    rest -= 1
+    out = String.fromCharCode(97 + (rest % 26)) + out
+    rest = Math.floor(rest / 26)
+  }
+  return out
+}
+
+interface DisplayPoint {
+  level: number
+  text: string
+  label: string
+}
+
+// 要点树逐层运行计数编号: L1→I./II. L2→1./2. L3→(1)(2) L4→a./b.; 计数器随上层序号变化复位
+function displayPoints(points: OutlinePoint[] | undefined): DisplayPoint[] {
+  const counters = [0, 0, 0, 0]
+  const out: DisplayPoint[] = []
+  for (const pt of points || []) {
+    const level = Math.min(4, Math.max(1, Math.trunc(pt.level) || 1))
+    counters[level - 1] += 1
+    for (let i = level; i < 4; i++) counters[i] = 0
+    let label: string
+    if (level === 1) label = `${romanNumeral(counters[0])}.`
+    else if (level === 2) label = `${counters[1]}.`
+    else if (level === 3) label = `(${counters[2]})`
+    else label = `${letterIndex(counters[3])}.`
+    out.push({ level, text: String(pt.text ?? ''), label })
+  }
+  return out
+}
+
+// 中英两栏展示块(题目/经文/诗歌/诗班/讲员 + 要点树), 值为空显示 —
+const outlineLangBlocks = computed(() => {
+  const doc = outlineDoc.value
+  if (!doc) return []
+  const f = doc.fields
+  return [
+    {
+      key: 'zh',
+      heading: '中文',
+      rows: [
+        ['题目', f.zh.title],
+        ['经文', f.zh.scripture],
+        ['诗歌', joinList(f.zh.hymns)],
+        ['诗班', joinList(f.zh.choir)],
+        ['讲员', f.zh.speaker],
+      ] as Array<[string, string]>,
+      points: displayPoints(f.zh.points),
+    },
+    {
+      key: 'en',
+      heading: 'English',
+      rows: [
+        ['Title', f.en.title],
+        ['Scripture', f.en.scripture],
+        ['Hymns', joinList(f.en.hymns, ', ')],
+        ['Choir', joinList(f.en.choir, ', ')],
+        ['Speaker', f.en.speaker],
+      ] as Array<[string, string]>,
+      points: displayPoints(f.en.points),
+    },
+  ]
+})
 
 // ===== 格式化 =====
 const shanghaiFormatter = new Intl.DateTimeFormat('zh-CN', {
@@ -188,10 +333,25 @@ function resetAdminData() {
   confirmClear.value = false
   clearing.value = false
   notice.value = null
+  // 复位讲道提纲全部状态并回存档标签
+  mainTab.value = 'archive'
+  outlineSeq += 1 // 作废 in-flight 提纲请求
+  outlineDate.value = ''
+  outlineDoc.value = null
+  outlineMissing.value = []
+  outlineRaw.value = ''
+  outlineLoading.value = false
+  outlineError.value = ''
+  extractBusy.value = false
+  extractError.value = ''
+  syncBusy.value = false
+  confirmSync.value = false
+  outlineNotice.value = null
 }
 
 function goToLogin() {
   loggedIn.value = false
+  account.value = ''
   password.value = ''
   loginError.value = ''
   resetAdminData()
@@ -219,7 +379,7 @@ async function loadSession() {
     const data: any = await $fetch('/backend/api/houtai/session')
     configured.value = Boolean(data?.configured)
     loggedIn.value = Boolean(data?.loggedIn)
-    if (loggedIn.value) await loadList()
+    if (loggedIn.value) await Promise.all([loadList(), loadOutline()])
   } catch {
     sessionError.value = true
   } finally {
@@ -357,6 +517,147 @@ async function doClear() {
   }
 }
 
+// ===== 讲道提纲: 加载 / 提取 / 同步 =====
+
+// dateArg 省略 → 服务端返回 defaultDate(未来最近周日, 上海口径)
+async function loadOutline(dateArg?: string) {
+  const seq = ++outlineSeq
+  outlineLoading.value = true
+  outlineError.value = ''
+  try {
+    const data: any = await $fetch(
+      '/backend/api/houtai/outline',
+      dateArg ? { query: { date: dateArg } } : undefined,
+    )
+    if (seq !== outlineSeq) return
+    if (!data || typeof data !== 'object') throw new Error('invalid outline payload')
+    outlineDate.value = dateArg || (typeof data.defaultDate === 'string' ? data.defaultDate : '')
+    outlineDoc.value = data.outline || null
+    outlineMissing.value = Array.isArray(data.missing) ? data.missing : []
+    outlineRaw.value = data.outline?.rawText || ''
+    extractError.value = ''
+    confirmSync.value = false
+  } catch (e: any) {
+    if (seq !== outlineSeq) return
+    if (handleAuthFailure(e)) return
+    const code = statusOf(e)
+    if (code === 400) {
+      outlineError.value = '提纲日期无效。'
+    } else if (code === 500) {
+      outlineError.value = '提纲读取失败，文件可能已损坏。'
+    } else if (!code) {
+      outlineError.value = '网络异常，无法加载提纲，请稍后重试。'
+    } else {
+      outlineError.value = '提纲加载失败，请稍后重试。'
+    }
+  } finally {
+    if (seq === outlineSeq) outlineLoading.value = false
+  }
+}
+
+function onOutlineDateChange() {
+  if (!outlineDate.value) return
+  outlineNotice.value = null
+  loadOutline(outlineDate.value)
+}
+
+// 全量重提取: 输入框文本是唯一真相源, 补充后再次点击即整体覆盖字段
+async function doExtract() {
+  if (extractBusy.value) return
+  const date = outlineDate.value
+  const text = outlineRaw.value
+  if (!date || !text.trim()) return
+  const seq = ++outlineSeq
+  extractBusy.value = true
+  extractError.value = ''
+  outlineNotice.value = null
+  try {
+    const data: any = await $fetch('/backend/api/houtai/outline/extract', {
+      method: 'POST',
+      body: { date, text },
+    })
+    if (seq !== outlineSeq) return
+    if (!data || typeof data !== 'object') throw new Error('invalid extract payload')
+    outlineDoc.value = data.outline || null
+    outlineMissing.value = Array.isArray(data.missing) ? data.missing : []
+    outlineRaw.value = data.outline?.rawText ?? text
+    confirmSync.value = false
+  } catch (e: any) {
+    if (seq !== outlineSeq) return
+    if (handleAuthFailure(e)) return
+    const code = statusOf(e)
+    if (code === 400) {
+      extractError.value = '提纲内容或日期无效'
+    } else if (code === 502) {
+      extractError.value = 'AI 提取失败，请稍后重试'
+    } else if (code === 500) {
+      extractError.value = '提取结果保存失败，请稍后重试'
+    } else if (!code) {
+      extractError.value = '网络异常，无法连接后台服务，请稍后重试'
+    } else {
+      extractError.value = '提取失败，请稍后重试'
+    }
+  } finally {
+    // busy 归属本次请求本身, 与视图序号无关(过期响应也要复位按钮)
+    extractBusy.value = false
+  }
+}
+
+function beginSyncConfirm() {
+  extractError.value = ''
+  outlineNotice.value = null
+  confirmSync.value = true
+}
+
+function cancelSyncConfirm() {
+  confirmSync.value = false
+}
+
+async function doSync() {
+  if (syncBusy.value) return
+  const date = outlineDate.value
+  if (!date) return
+  syncBusy.value = true
+  confirmSync.value = false
+  outlineNotice.value = null
+  try {
+    const data: any = await $fetch('/backend/api/houtai/outline/sync', {
+      method: 'POST',
+      body: { date },
+    })
+    const modified = data?.wp?.modified
+    // 回读权威 syncedAt/wpModified(GET), 成功提示保留不被 loadOutline 清掉
+    await loadOutline(date)
+    if (loggedIn.value) {
+      outlineNotice.value = {
+        type: 'ok',
+        text: `已同步到网站（WP 修改时间 ${modified || '未知'}）`,
+      }
+    }
+  } catch (e: any) {
+    // sync 的 503 wp_not_configured 与后台未配置的 503 同码不同义, 先按错误体区分再走统一登出
+    if (e?.data?.error === 'wp_not_configured') {
+      outlineNotice.value = { type: 'err', text: '未配置网站凭据' }
+      return
+    }
+    if (handleAuthFailure(e)) return
+    const code = statusOf(e)
+    if (code === 400) {
+      outlineNotice.value = { type: 'err', text: '提纲尚不完整，请先补全必填字段' }
+    } else if (code === 404) {
+      outlineNotice.value = { type: 'err', text: '该日期还没有提纲草稿' }
+    } else if (code === 502) {
+      outlineNotice.value = { type: 'err', text: '同步失败，请稍后重试' }
+    } else if (!code) {
+      outlineNotice.value = { type: 'err', text: '网络异常，无法连接后台服务，请稍后重试' }
+    } else {
+      outlineNotice.value = { type: 'err', text: '同步失败，请稍后重试' }
+    }
+  } finally {
+    syncBusy.value = false
+  }
+}
+
 onMounted(loadSession)
 </script>
 
@@ -422,13 +723,38 @@ onMounted(loadSession)
         <header class="topbar">
           <div>
             <h1 class="page-title">livetrans 后台</h1>
-            <p class="page-sub">主日字幕存档与清空字幕</p>
+            <p class="page-sub">主日字幕存档、讲道提纲与清空字幕</p>
           </div>
           <button type="button" class="btn" :disabled="loggingOut" @click="logout">
             {{ loggingOut ? '登出中…' : '登出' }}
           </button>
         </header>
 
+        <!-- 页面级标签: 字幕存档 | 讲道提纲 -->
+        <div class="tabs main-tabs" role="tablist" aria-label="后台功能区">
+          <button
+            type="button"
+            class="tab"
+            role="tab"
+            :class="{ active: mainTab === 'archive' }"
+            :aria-selected="mainTab === 'archive'"
+            @click="mainTab = 'archive'"
+          >
+            字幕存档
+          </button>
+          <button
+            type="button"
+            class="tab"
+            role="tab"
+            :class="{ active: mainTab === 'outline' }"
+            :aria-selected="mainTab === 'outline'"
+            @click="mainTab = 'outline'"
+          >
+            讲道提纲
+          </button>
+        </div>
+
+        <template v-if="mainTab === 'archive'">
         <div class="dashboard-grid">
           <!-- 存档列表 -->
           <section class="card" aria-labelledby="archive-title">
@@ -577,6 +903,130 @@ onMounted(loadSession)
           <p v-if="notice" class="notice" :class="notice.type" role="status">
             {{ notice.text }}
           </p>
+        </section>
+        </template>
+
+        <!-- 讲道提纲(单栏卡片): 录入提取 → 必填齐全 → 同步到网站 -->
+        <section v-else class="card outline-card" aria-labelledby="outline-title">
+          <h2 id="outline-title" class="card-title">讲道提纲</h2>
+          <p class="hint">
+            粘贴中文提纲全文 → AI 提取结构化字段（中英）→ 必填齐全后同步到网站 service-outline
+            页面（整页覆盖，可重复同步）。
+          </p>
+
+          <div class="outline-date-row">
+            <label class="field-label" for="outline-date">日期</label>
+            <input
+              id="outline-date"
+              v-model="outlineDate"
+              class="text-input outline-date-input"
+              type="date"
+              :disabled="outlineLoading"
+              @change="onOutlineDateChange"
+            />
+          </div>
+
+          <p v-if="outlineLoading" class="hint" aria-live="polite">加载中…</p>
+          <div v-else-if="outlineError" class="detail-error" role="alert">
+            <p class="form-error">{{ outlineError }}</p>
+            <button type="button" class="btn" @click="loadOutline(outlineDate || undefined)">
+              重试
+            </button>
+          </div>
+          <template v-else>
+            <label class="field-label" for="outline-raw">提纲原文</label>
+            <textarea
+              id="outline-raw"
+              v-model="outlineRaw"
+              class="outline-textarea"
+              rows="10"
+              placeholder="在此粘贴中文讲道提纲全文（含经文/诗歌/诗班/讲员/题目与分层要点）…"
+              spellcheck="false"
+            ></textarea>
+
+            <div class="outline-actions">
+              <button
+                type="button"
+                class="btn primary"
+                :disabled="extractBusy || !outlineDate || !outlineRaw.trim()"
+                @click="doExtract"
+              >
+                {{ extractBusy ? 'AI 提取中…' : 'AI 提取' }}
+              </button>
+              <button
+                v-if="!confirmSync"
+                type="button"
+                class="btn primary"
+                :disabled="syncBusy || outlineMissing.length > 0"
+                @click="beginSyncConfirm"
+              >
+                同步到网站
+              </button>
+            </div>
+            <!-- 同步二次确认(同清空按钮交互) -->
+            <div v-if="confirmSync" class="confirm-row outline-sync-confirm">
+              <p class="confirm-text">
+                确定把 {{ outlineDate }} 的提纲同步到网站 service-outline 页面吗？将整页覆盖现有内容。
+              </p>
+              <div class="confirm-actions">
+                <button type="button" class="btn primary" :disabled="syncBusy" @click="doSync">
+                  {{ syncBusy ? '同步中…' : '确认同步' }}
+                </button>
+                <button type="button" class="btn" :disabled="syncBusy" @click="cancelSyncConfirm">
+                  取消
+                </button>
+              </div>
+            </div>
+
+            <p v-if="extractError" class="form-error" role="alert">{{ extractError }}</p>
+            <p v-if="outlineNotice" class="notice" :class="outlineNotice.type" role="status">
+              {{ outlineNotice.text }}
+            </p>
+
+            <!-- 必填缺失: 全程只取服务端响应, 红色列出 -->
+            <div v-if="outlineMissing.length" class="outline-missing" role="alert">
+              <p class="outline-missing-title">
+                还缺 {{ outlineMissing.length }} 项必填内容：{{ missingLabelsText }}
+              </p>
+              <p class="hint">请在上方输入框补充后再次点击 AI 提取。</p>
+            </div>
+
+            <!-- 提取结果: 中英字段 + 要点树(展示级编号) + AI 问题 -->
+            <section v-if="outlineDoc" class="outline-result" aria-live="polite">
+              <div class="outline-result-head">
+                <h3 class="section-title">提取结果</h3>
+                <p class="outline-stamp">
+                  提取时间：{{ outlineDoc.extractedAt }}
+                  <template v-if="outlineDoc.syncedAt"> · 上次同步：{{ outlineDoc.syncedAt }}</template>
+                  <template v-if="outlineDoc.wpModified"> · WP 修改：{{ outlineDoc.wpModified }}</template>
+                </p>
+              </div>
+              <div class="outline-lang-grid">
+                <div v-for="lang in outlineLangBlocks" :key="lang.key" class="outline-lang">
+                  <h4>{{ lang.heading }}</h4>
+                  <dl class="outline-fields">
+                    <div v-for="[label, value] in lang.rows" :key="label" class="meta-item">
+                      <dt>{{ label }}</dt>
+                      <dd>{{ value || '—' }}</dd>
+                    </div>
+                  </dl>
+                  <ul v-if="lang.points.length" class="point-tree">
+                    <li
+                      v-for="(pt, idx) in lang.points"
+                      :key="idx"
+                      :style="{ paddingLeft: (pt.level - 1) * 18 + 'px' }"
+                    >
+                      <span class="pt-num">{{ pt.label }}</span>{{ pt.text }}
+                    </li>
+                  </ul>
+                </div>
+              </div>
+              <div v-if="outlineDoc.questionEn" class="outline-question">
+                <h4 class="section-title">AI 预备问题</h4>
+                <p class="outline-question-text">{{ outlineDoc.questionEn }}</p>
+              </div>
+            </section>
+          </template>
         </section>
       </template>
     </main>
@@ -1037,6 +1487,171 @@ onMounted(loadSession)
   color: #b91c1c;
 }
 
+/* ===== 讲道提纲 ===== */
+.main-tabs {
+  margin-bottom: 16px;
+}
+
+.outline-date-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.outline-date-row .field-label {
+  margin-bottom: 0;
+  white-space: nowrap;
+}
+
+.outline-date-input {
+  width: auto;
+  min-width: 160px;
+}
+
+.outline-textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 220px;
+  padding: 10px 12px;
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+  background: #fff;
+  color: #111827;
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 1.7;
+  resize: vertical;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.outline-textarea:focus {
+  border-color: #2563eb;
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+}
+
+.outline-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.outline-sync-confirm {
+  flex-basis: 100%;
+}
+
+.outline-missing {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border: 1px solid #fecaca;
+  border-radius: 8px;
+  background: #fef2f2;
+}
+
+.outline-missing-title {
+  margin: 0;
+  color: #b91c1c;
+  font-size: 14px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.outline-missing .hint {
+  margin: 4px 0 0;
+}
+
+.outline-result {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid #eef0f3;
+}
+
+.outline-result-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  margin-bottom: 10px;
+}
+
+.outline-stamp {
+  margin: 0;
+  color: #6b7280;
+  font-size: 12px;
+}
+
+.outline-lang-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.outline-lang {
+  padding: 12px 14px;
+  border: 1px solid #eef0f3;
+  border-radius: 8px;
+  background: #fafafa;
+  min-width: 0;
+}
+
+.outline-lang h4 {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.outline-fields {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+}
+
+.point-tree {
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.point-tree li {
+  margin: 2px 0;
+  color: #1f2937;
+  font-size: 14px;
+  line-height: 1.6;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.pt-num {
+  margin-right: 6px;
+  color: #2563eb;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.outline-question {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px dashed #d1d5db;
+  border-radius: 8px;
+  background: #fffbeb;
+}
+
+.outline-question .section-title {
+  margin-bottom: 4px;
+}
+
+.outline-question-text {
+  margin: 0;
+  color: #1f2937;
+  font-size: 14px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 @media (max-width: 760px) {
   .container {
     padding: 20px 12px 56px;
@@ -1051,6 +1666,14 @@ onMounted(loadSession)
   }
 
   .detail-head {
+    flex-wrap: wrap;
+  }
+
+  .outline-lang-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .outline-date-row {
     flex-wrap: wrap;
   }
 }

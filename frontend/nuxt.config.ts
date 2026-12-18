@@ -69,5 +69,15 @@ export default defineNuxtConfig({
     transcriptDir: process.env.TRANSCRIPT_DIR || "transcripts",
     // 直播迟迟不停时, 最晚该时刻(上海)兜底存一份快照
     transcriptSaveDeadline: process.env.TRANSCRIPT_SAVE_DEADLINE || "12:00",
+    // ===== 后台讲道提纲(/houtai) =====
+    // 提纲 AI 提取单次调用超时(ms): 提纲全文翻译输出量大, 远宽于字幕批量的 15s; NUXT_OUTLINE_EXTRACT_TIMEOUT_MS 可运行时覆盖
+    outlineExtractTimeoutMs: Number(process.env.OUTLINE_EXTRACT_TIMEOUT_MS) || 60000,
+    // WordPress REST 凭据(应用密码): sync 接口 Basic Auth 用, 任一为空 = 同步接口 503(提取/存档/翻译背景不受影响)
+    // 凭据绝不进日志与错误详情; 泄露时在 WP 后台吊销重建
+    wpUsername: process.env.WP_USERNAME || "",
+    wpAppPassword: process.env.WP_APP_PASSWORD || "",
+    // WP 站点与页面 ID: 默认生产 service-outline 页; 本地假 WP 测试用 env 覆盖
+    wpSiteUrl: process.env.WP_SITE_URL || "https://www.hainingchurch.cn",
+    wpPageId: process.env.WP_PAGE_ID || "4071",
   },
 });

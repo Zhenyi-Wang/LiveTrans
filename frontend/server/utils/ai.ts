@@ -30,11 +30,19 @@ export interface ChatMessage {
 // 日志时间戳: 显式+8格式化,不依赖容器TZ(docker logs -t 的时间戳由dockerd打、恒为UTC,分析时与本地时间差8h)
 const localTs = () => new Date().toLocaleString("sv-SE", { timeZone: "Asia/Shanghai" });
 
+export interface AiQueryOpts {
+  channel?: string;  // 调用通道标签,进[usage]日志区分preview/confirmed/outline-extract
+  timeoutMs?: number; // 缺省走 config.llmTimeoutMs(钳位逻辑不变)
+  maxTokens?: number; // 缺省1024(字幕批量);提纲提取等大输出按需调大
+}
+
 export async function aiQuery(
   prompt: string,
   messages: ChatMessage[],
-  channel?: string
+  opts: AiQueryOpts = {}
 ): Promise<string> {
+  const channel = opts.channel;
+  const maxTokens = opts.maxTokens ?? 1024;
   await acquireSlot();
   const startedAt = Date.now();
   try {
@@ -47,7 +55,7 @@ export async function aiQuery(
     // Number()兜住字符串型非法值(destr解析不了的如"15s"原样传入);非整数小数会同步抛
     // RangeError;(2^31,2^32]不抛错但内部setTimeout溢出警告且时长置1ms(调用即超时),
     // 故上限取setTimeout的32位有符号整数边界2147483647——三类非法输入都必须全路径收敛
-    signal: AbortSignal.timeout(Math.min(2147483647, Math.max(1000, Math.trunc(Number(config.llmTimeoutMs)) || 15000))), // 防LLM网关挂死卡死drain队列(默认15s,NUXT_LLM_TIMEOUT_MS可调)
+    signal: AbortSignal.timeout(Math.min(2147483647, Math.max(1000, Math.trunc(Number(opts.timeoutMs ?? config.llmTimeoutMs)) || 15000))), // 防LLM网关挂死卡死drain队列(默认15s,NUXT_LLM_TIMEOUT_MS可调)
     headers: {
       Authorization: `Bearer ${config.openaiApiKey}`,
       "anthropic-version": "2023-06-01",
@@ -55,7 +63,7 @@ export async function aiQuery(
     },
     body: JSON.stringify({
       model: config.openaiModel,
-      max_tokens: 1024,
+      max_tokens: maxTokens,
       thinking: { type: "disabled" },
       system: prompt,
       messages,
@@ -384,11 +392,18 @@ context：广义的,到每一项工作,都是荣耀上帝。
 
   const messages: ChatMessage[] = [...params.history, { role: "user", content: lastUser }];
 
+  // 讲道提纲背景挂载(Task 4): 当天 outlines/<上海日期>.json 存在时在 OPTI_PROMPT 末尾追加背景块,
+  // 无提纲时 getOutlineBackground 返回 '' → 与原 system 逐字节一致。动态 import 对称于
+  // outline.ts 内 extractOutline 对 ai.ts 的动态引入, 避免静态成环; 块内容带 mtime 缓存,
+  // 同一天多次调用逐字节稳定(confirmed 与 preview 同源)
+  const { getOutlineBackground, shanghaiDateKey } = await import("./outline");
+  const system = OPTI_PROMPT + (await getOutlineBackground(shanghaiDateKey()));
+
   let lastError: unknown = null;
   for (let attempt = 0; attempt <= RETRY_TIMES; attempt++) {
     if (attempt > 0) await new Promise(r => setTimeout(r, RETRY_INTERVAL_MS));
     try {
-      const result = await aiQuery(OPTI_PROMPT, messages, params.channel);
+      const result = await aiQuery(system, messages, { channel: params.channel });
       console.log({ messages, result });
       // 解析JSON数组,校验长度,不合规视为失败触发重试
       const jsonMatch = result.match(/\[[\s\S]*\]/);

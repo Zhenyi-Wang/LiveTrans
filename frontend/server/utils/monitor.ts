@@ -4,6 +4,7 @@
 // 排程/防误报(宽限+二次确认)设计见 docs/2026-09-14_主日值守监控设计.md
 import { pipelineStatus } from './pipelineStatus'
 import { getConfirmedSegments, getCurrentSegment, getSegmentReceivedAt } from './segments'
+import { readOutlineDoc, type OutlineDoc } from './outline'
 import { mkdir, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
@@ -264,12 +265,30 @@ export function startMonitor(rc: Record<string, any>): void {
     const current = curText && !segs.some(seg => String(seg.start) === String(cur.start))
       ? { start: cur.start, end: cur.end, text: cur.text, opti_text: cur.opti_text, en_text: cur.en_text }
       : null
-    const doc = {
+    const doc: {
+      date: string
+      serviceWindow: { start: string; end: string }
+      savedAt: string
+      saveReason: 'stream_stopped' | 'deadline'
+      streamState: string // 存档时探测到的流状态: no_stream / silent / ok / unknown / unreachable
+      segmentCount: number
+      fullTextZh: string
+      fullTextEn: string
+      segments: Array<{ id: string; start: number; end: number; text: string; opti_text: string; en_text: string }>
+      current: { start: number; end: number; text: string; opti_text: string; en_text: string } | null
+      // 当天讲道提纲(spec 存档关联节): 提纲晚于存档写入则无此字段, 不回补
+      outline?: {
+        rawText: string
+        fields: OutlineDoc['fields']
+        questionEn: string
+        extractedAt: string
+      }
+    } = {
       date: dateKey,
       serviceWindow: { start: cfg.start, end: cfg.end },
       savedAt: fmtFullShanghai(),
       saveReason: reason, // stream_stopped | deadline
-      streamState, // 存档时探测到的流状态: no_stream / silent / ok / unknown / unreachable
+      streamState,
       segmentCount: segs.length,
       fullTextZh: segs.map(seg => seg.opti_text || seg.text).join('\n'),
       fullTextEn: segs.map(seg => seg.en_text || seg.text).join('\n'),
@@ -282,6 +301,20 @@ export function startMonitor(rc: Record<string, any>): void {
         en_text: seg.en_text,
       })),
       current,
+    }
+    // 并入当天提纲(构建 doc 后、写盘前): 读取失败只跳过该字段, 不影响存档本身
+    try {
+      const o = await readOutlineDoc(dateKey)
+      if (o) {
+        doc.outline = {
+          rawText: o.rawText,
+          fields: o.fields,
+          questionEn: o.questionEn,
+          extractedAt: o.extractedAt,
+        }
+      }
+    } catch (e: any) {
+      log('[字幕存档] 提纲读取失败，跳过 outline 字段: ' + (e?.message || e))
     }
     const dir = join(cfg.transcriptDir, dateKey.slice(0, 4), dateKey.slice(5, 7))
     const file = join(dir, `${dateKey}.json`)
