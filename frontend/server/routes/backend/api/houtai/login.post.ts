@@ -1,4 +1,6 @@
-// 后台登录: JSON {password}; 成功签发 7 天签名 Cookie
+// 后台登录: JSON {username?, password}; 成功签发 7 天签名 Cookie
+// 伪装成普通账号密码登录: 前端照常提交账号+密码, 后端只校验 password(TOTP 动态码);
+// 账号字段只要带非空值就一律判定失败, 空着可正常登录(不要求必须传)。
 // 预期错误一律 {ok:false,error} + 状态码, 不抛 H3 默认错误页; 所有响应 no-store
 import {
   ADMIN_COOKIE_NAME,
@@ -9,16 +11,19 @@ import {
   noteLoginFailure,
   noteLoginSuccess,
   signSessionToken,
-  verifyAdminPassword,
+  verifyTotpCode,
 } from '~/server/utils/adminAuth'
+
+// 账号类字段: 只要出现非空值就判错(AI/脚本通常按 username/password 常规组合尝试)
+const ACCOUNT_KEYS = ['username', 'user', 'account', 'email', 'name']
 
 export default defineEventHandler(async (event) => {
   setResponseHeader(event, 'Cache-Control', 'no-store')
 
-  // 未配置密码: 503, 在限速/比对之前短路(空 key 不参与任何签发)
+  // 未配置 TOTP 密钥: 503, 在限速/比对之前短路(空 key 不参与任何签发)
   if (!isAdminConfigured()) {
     setResponseStatus(event, 503)
-    return { ok: false, error: 'admin_password_not_configured' }
+    return { ok: false, error: 'admin_not_configured' }
   }
 
   const rate = loginRateState(event)
@@ -44,16 +49,25 @@ export default defineEventHandler(async (event) => {
     setResponseStatus(event, 400)
     return { ok: false, error: 'invalid_body' }
   }
-  const password = typeof body?.password === 'string' ? body.password : ''
+  if (!body || typeof body !== 'object') {
+    setResponseStatus(event, 400)
+    return { ok: false, error: 'invalid_body' }
+  }
+
+  // 账号字段带非空值 → 一律失败(与"密码错误"同一文案, 不暴露判断依据)
+  const hasAccount = ACCOUNT_KEYS.some((k) =>
+    Object.prototype.hasOwnProperty.call(body, k) && String(body[k] ?? '').trim() !== ''
+  )
+  const password = typeof body.password === 'string' ? body.password.trim() : ''
   if (!password) {
     setResponseStatus(event, 400)
     return { ok: false, error: 'invalid_body' }
   }
 
-  if (!verifyAdminPassword(password)) {
+  if (hasAccount || !verifyTotpCode(password)) {
     noteLoginFailure(event)
     setResponseStatus(event, 401)
-    return { ok: false, error: 'invalid_password' }
+    return { ok: false, error: 'invalid_credentials' }
   }
 
   noteLoginSuccess(event)

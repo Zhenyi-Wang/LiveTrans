@@ -1,5 +1,6 @@
 <script setup lang="ts">
-// 后台页面(/houtai): 密码登录 + 主日字幕存档浏览/下载 + 清空当前字幕
+// 后台页面(/houtai): 账号+密码登录(后端只校验密码字段, 密码为 TOTP 动态码) + 主日字幕存档浏览/下载 + 清空当前字幕
+// 登录表单按普通账号密码形态提交(账号可留空); 账号带非空值时后端一律判错
 // 对普通观众完全无感知: 主站任何位置不加入口/链接, 页面 robots noindex
 // 认证走 /backend/api/houtai/* 的签名 Cookie; 任何 admin 接口 401 → 回登录态
 
@@ -237,15 +238,17 @@ async function submitLogin() {
   try {
     await $fetch('/backend/api/houtai/login', {
       method: 'POST',
-      body: { password: password.value },
+      // 按普通登录形态提交账号+密码; 账号可留空, 非空时后端会判错
+      body: { username: account.value, password: password.value },
     })
+    account.value = ''
     password.value = ''
     loggedIn.value = true
-    await loadList()
+    await Promise.all([loadList(), loadOutline()])
   } catch (e: any) {
     const code = statusOf(e)
     if (code === 401) {
-      loginError.value = '密码错误，请重试'
+      loginError.value = '账号或密码错误，请重试'
     } else if (code === 429) {
       const retryAfter = retryAfterOf(e)
       loginError.value = retryAfter
@@ -374,18 +377,28 @@ onMounted(loadSession)
         <button type="button" class="btn primary" @click="loadSession">重试</button>
       </section>
 
-      <!-- 未配置密码 -->
+      <!-- 未配置登录参数 -->
       <section v-else-if="!configured" class="card state-card">
         <h1 class="page-title">livetrans 后台</h1>
-        <p class="state-text">后台未配置密码</p>
-        <p class="state-hint">请先在服务器环境变量中配置 NUXT_ADMIN_PASSWORD。</p>
+        <p class="state-text">后台未配置登录参数</p>
+        <p class="state-hint">请先在服务器环境变量中配置后台登录参数。</p>
       </section>
 
       <!-- 登录表单(回车提交) -->
       <section v-else-if="!loggedIn" class="card state-card">
         <h1 class="page-title">livetrans 后台</h1>
-        <p class="state-hint">请输入管理密码登录。</p>
+        <p class="state-hint">请输入账号和密码登录。</p>
         <form class="login-form" @submit.prevent="submitLogin">
+          <label class="field-label" for="admin-account">账号</label>
+          <input
+            id="admin-account"
+            v-model="account"
+            class="text-input"
+            type="text"
+            name="username"
+            autocomplete="username"
+            :disabled="loginBusy"
+          />
           <label class="field-label" for="admin-password">密码</label>
           <input
             id="admin-password"

@@ -1,5 +1,7 @@
 # 后台页面（/houtai）实施计划
 
+> 2026-12-14 变更：认证已由固定密码改为 TOTP 动态码（登录页伪装为账号+密码，后端只校验密码字段、账号非空判错）；以 [docs/2026-12-13_后台页面.md](../../2026-12-13_后台页面.md) 为准，本文认证细节为历史设计。
+
 对应 spec：`docs/superpowers/specs/2026-12-13-admin-page-design.md`（已通过审核）
 
 ## Global Constraints

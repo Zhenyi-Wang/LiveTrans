@@ -27,8 +27,8 @@ export default defineNuxtConfig({
     public: {
       demoFeed: process.env.NUXT_DEMO_FEED === "1",
     },
-    // 后台 /houtai 登录密码: 空字符串 = 未配置(所有 admin 接口 503); 运行时用 NUXT_ADMIN_PASSWORD 覆盖
-    adminPassword: process.env.ADMIN_PASSWORD || "",
+    // 后台 /houtai 登录 TOTP 密钥(base32): 空字符串 = 未配置(所有 admin 接口 503); 运行时用 NUXT_ADMIN_TOTP_SECRET 覆盖
+    adminTotpSecret: process.env.ADMIN_TOTP_SECRET || "",
     openaiApiKey: process.env.OPENAI_API_KEY,
     openaiBaseUrl: process.env.OPENAI_BASE_URL,
     openaiModel: process.env.OPENAI_MODEL,
